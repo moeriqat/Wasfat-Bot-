@@ -16,6 +16,7 @@ grounded in your own recipes.
 | Dense embeddings | configurable, via an OpenAI-compatible gateway (OpenRouter) |
 | Sparse embeddings | BM25 (`fastembed`, runs locally) |
 | Reranking & generation | configurable models via the same gateway |
+| Auth | JWT bearer tokens, bcrypt password hashing |
 | Config | `pydantic-settings` (`.env`) |
 
 ## Architecture
@@ -23,12 +24,13 @@ grounded in your own recipes.
 ```
         ┌──────────────┐
 HTTP →  │   api/        │  route handlers
-        │   /recipes    │  CRUD          ─┐
-        │   /rag        │  search + chat  │
-        └──────┬────────┘                 │
-               │                          │
-        ┌──────▼────────┐                 │
-        │  services/    │  RecipeManager, RagService
+        │   /auth       │  register, login, me            ─┐
+        │   /recipes    │  CRUD (writes are admin-only)     │
+        │   /rag        │  search + chat + history          │
+        └──────┬────────┘                                   │
+               │                                             │
+        ┌──────▼────────┐                 ┌──────────────┐
+        │  services/    │  RecipeManager, RagService, auth (security, dependencies)
         └──┬─────────┬──┘
            │         │
    ┌───────▼──┐  ┌───▼──────────┐
@@ -38,43 +40,75 @@ HTTP →  │   api/        │  route handlers
 ```
 
 **Write path:** a recipe is committed to SQLite, then embedded (dense + sparse) and upserted
-into Qdrant under the same UUID, keeping the two stores aligned.
+into Qdrant under the same UUID, keeping the two stores aligned. Indexing failures roll back
+the SQLite write so the two stores never silently diverge.
 
 **Read path:** a query runs hybrid search (RRF over dense + sparse) → reranking → optional
 LLM synthesis grounded in the retrieved recipes.
+
+## Roles
+
+| Role | Who | Chat history | Recipes |
+|---|---|---|---|
+| **Guest** | No account | Stateless — the client resends prior turns in `history`; nothing is stored server-side | Read-only |
+| **User** | Registered account | Persisted per-account in the database, loaded automatically on each `/rag/chat` call | Read-only |
+| **Admin** | Bootstrapped from `.env` on first startup | Same as User | Full CRUD |
 
 ## Setup
 
 Requires [uv](https://docs.astral.sh/uv/) and Docker.
 
 ```bash
-# 1. Install dependencies
-uv sync
-
-# 2. Configure environment
+# 1. Configure environment
 cp .env.example .env
-# then fill in OPENAI_API_KEY and valid model IDs (see notes below)
+# fill in OPENAI_API_KEY, valid model IDs, JWT_SECRET_KEY, ADMIN_EMAIL/ADMIN_PASSWORD
 
-# 3. Start Qdrant
+# 2. Run everything (Qdrant + API)
+docker compose up -d --build
+```
+
+Or run the API directly on the host instead of in Docker:
+
+```bash
+uv sync
 docker compose up -d qdrant
-
-# 4. Run the API
 uv run uvicorn src.main:app --reload
 ```
 
-Interactive docs at http://localhost:8000/docs.
+Interactive docs at http://localhost:8000/docs — the "Authorize" button accepts the
+`/auth/login` response directly.
 
 > **Model IDs:** `GENERATION_MODEL`, `EMBEDDING_MODEL`, and `RERANKING_MODEL` must be valid
 > for your gateway. `COLLECTION_VECTOR_SIZE` must equal the embedding model's output
 > dimension. Note that not every gateway serves `/embeddings` and `/rerank` endpoints —
 > verify against your provider's catalog.
 
+> **Admin bootstrap:** on first startup, if `ADMIN_EMAIL`/`ADMIN_PASSWORD` are set in `.env`
+> and no user with that email exists yet, an admin account is created automatically.
+
+## Seeding / maintenance
+
+```bash
+uv run python -m scripts.seed                 # add sample recipes from scripts/seed_recipes.json
+uv run python -m scripts.seed --clean-junk     # also delete recipes titled "string" (Swagger test artifacts)
+uv run python -m scripts.seed --purge          # delete ALL recipes, then re-seed
+```
+
 ## Endpoints
 
-### Recipes (`/recipes`)
+### Auth (`/auth`)
+| Method | Path | Description |
+|---|---|---|
+| POST | `/auth/register` | Create a user account |
+| POST | `/auth/login` | OAuth2 password flow; returns a JWT bearer token |
+| GET | `/auth/me` | Current authenticated user |
+
+### Recipes (`/recipes`) — writes require an admin token
 | Method | Path | Description |
 |---|---|---|
 | POST | `/recipes/add` | Add a recipe (writes to SQLite + Qdrant) |
+| POST | `/recipes/bulk` | Add many recipes at once |
+| PUT | `/recipes/update/{id}` | Update a recipe (re-indexes the vector) |
 | GET | `/recipes/get/{id}` | Fetch one recipe |
 | GET | `/recipes/list` | List all recipes |
 | GET | `/recipes/search?title=` | Title substring search (SQL) |
@@ -84,13 +118,34 @@ Interactive docs at http://localhost:8000/docs.
 | Method | Path | Description |
 |---|---|---|
 | POST | `/rag/search` | Hybrid search + rerank, returns ranked recipes |
-| POST | `/rag/chat` | Grounded natural-language answer + source recipes |
+| POST | `/rag/chat` | Grounded natural-language answer + source recipes. Guests pass `history`; logged-in users get persisted history automatically |
+| GET | `/rag/history` | A logged-in user's persisted chat transcript (requires auth) |
 
-Example:
+### Health
+| Method | Path | Description |
+|---|---|---|
+| GET | `/health` | Liveness probe; reports Qdrant connectivity |
+
+Example — guest chat:
 
 ```bash
 curl -X POST http://localhost:8000/rag/chat \
   -H "Content-Type: application/json" \
+  -d '{"query": "what can I make with chickpeas?"}'
+```
+
+Example — register, log in, and use a persisted account:
+
+```bash
+curl -X POST http://localhost:8000/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"email": "you@example.com", "password": "a-strong-password"}'
+
+TOKEN=$(curl -X POST http://localhost:8000/auth/login \
+  -d 'username=you@example.com&password=a-strong-password' | jq -r .access_token)
+
+curl -X POST http://localhost:8000/rag/chat \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"query": "what can I make with chickpeas?"}'
 ```
 

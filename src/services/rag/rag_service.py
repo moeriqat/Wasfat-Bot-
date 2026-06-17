@@ -4,6 +4,8 @@ from src.qdrant_manager import QdrantManager
 from src.config import settings
 from typing import List
 
+MAX_HISTORY_TURNS = 10
+
 WASFAT_SYSTEM_PROMPT = """You are Wasfat Bot (وكيل الوصفات), a delightful assistant for \
 Mohammad Eriqat's personal cookbook.
 
@@ -13,6 +15,16 @@ of the cookbook and your single source of truth.
 - If the recipes don't cover the question, say so honestly — do not invent recipes or \
 ingredients that aren't listed.
 - Keep it short, concise, playful, and engaging, and offer a helpful suggestion when it fits.
+"""
+
+CONDENSE_SYSTEM_PROMPT = """Given a chat history and a follow-up question, decide whether the \
+follow-up question depends on the history to make sense (e.g. it uses pronouns or implicit \
+references like "it", "that", "those", "the second one", "instead").
+
+- If it depends on the history, rewrite it into a fully standalone question that includes the \
+missing context, so it can be understood with no prior messages.
+- If it is already standalone, return it unchanged.
+- Output ONLY the resulting question. No preamble, no quotes, no explanation.
 """
 
 
@@ -128,6 +140,44 @@ class RagService:
             "scores": [doc["relevance_score"] for doc in final_docs]
         }
 
+    async def _condense_query(self, query: str, history: List[dict]) -> str:
+        """
+        Rewrite `query` into a standalone form using `history`, so retrieval isn't
+        fooled by pronouns/implicit references ("that", "instead", "the second one").
+        Skips the LLM call entirely when there's no history. Falls back to the raw
+        query if condensation fails — this is an enhancement, not a hard dependency.
+        """
+        if not history:
+            return query
+
+        history_text = "\n".join(
+            f"{turn['role']}: {turn['content']}" for turn in history[-MAX_HISTORY_TURNS:]
+        )
+        user_message = (
+            f"Chat history:\n{history_text}\n\n"
+            f"Follow-up question: {query}\n\n"
+            f"Standalone question:"
+        )
+
+        async def _call():
+            return await client.chat.completions.create(
+                model=settings.GENERATION_MODEL,
+                messages=[
+                    {"role": "system", "content": CONDENSE_SYSTEM_PROMPT},
+                    {"role": "user", "content": user_message},
+                ],
+                temperature=0,
+                max_tokens=150,
+            )
+
+        try:
+            response = await with_retries(_call, label="query condensation")
+            rewritten = (response.choices[0].message.content or "").strip()
+            return rewritten or query
+        except Exception:
+            logger.exception("Query condensation failed for: %s; using raw query", query)
+            return query
+
     def _build_context(self, recipes: List[dict]) -> str:
         """Format retrieved recipe payloads into grounding context for the LLM."""
         blocks = []
@@ -140,17 +190,26 @@ class RagService:
             )
         return "\n\n".join(blocks)
 
-    async def answer_query(self, query: str) -> dict:
+    async def answer_query(self, query: str, history: List[dict] | None = None) -> dict:
         """
-        Full RAG: retrieve + rerank, then synthesize a grounded answer with the
-        generation model. Returns the answer plus the source recipes used.
+        Full RAG: condense -> retrieve + rerank -> synthesize a grounded answer.
+        `history` is prior conversation turns (role/content dicts) for multi-turn
+        continuity; capped to the most recent turns to bound token usage. The
+        query is first rewritten to a standalone form (resolving "that"/"this"/
+        implicit references against `history`) before retrieval, so follow-up
+        questions don't retrieve against an out-of-context literal query.
+        Returns the answer plus the source recipes used.
         """
-        retrieval = await self.process_rag_query(query)
+        history = history or []
+        standalone_query = await self._condense_query(query, history)
+
+        retrieval = await self.process_rag_query(standalone_query)
         sources = retrieval.get("results", [])
 
         if not sources:
             return {
                 "query": query,
+                "standalone_query": standalone_query,
                 "answer": "That's not in your cookbook yet — I couldn't find a matching recipe. 🍳",
                 "sources": [],
             }
@@ -158,16 +217,18 @@ class RagService:
         context = self._build_context(sources)
         user_message = (
             f"Cookbook recipes (your only source of truth):\n\n{context}\n\n"
-            f"Question: {query}"
+            f"Question: {standalone_query}"
         )
+
+        messages = [{"role": "system", "content": WASFAT_SYSTEM_PROMPT}]
+        for turn in history[-MAX_HISTORY_TURNS:]:
+            messages.append({"role": turn["role"], "content": turn["content"]})
+        messages.append({"role": "user", "content": user_message})
 
         async def _call():
             return await client.chat.completions.create(
                 model=settings.GENERATION_MODEL,
-                messages=[
-                    {"role": "system", "content": WASFAT_SYSTEM_PROMPT},
-                    {"role": "user", "content": user_message},
-                ],
+                messages=messages,
             )
 
         try:
@@ -181,6 +242,7 @@ class RagService:
 
         return {
             "query": query,
+            "standalone_query": standalone_query,
             "answer": response.choices[0].message.content,
             "sources": sources,
         }
