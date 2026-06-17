@@ -6,7 +6,18 @@ semantic search** — dense embeddings + sparse BM25, fused with Reciprocal Rank
 refined by a reranking model — with an LLM generation layer on top to answer questions
 grounded in your own recipes.
 
-## Stack
+## Project layout
+
+```
+recipe/
+├── backend/    FastAPI API — auth, recipes, RAG pipeline (see below)
+├── frontend/   React + Vite chat UI (see frontend/README.md)
+└── docker-compose.yaml   Orchestrates Qdrant + the backend API
+```
+
+## Backend
+
+### Stack
 
 | Concern | Choice |
 |---|---|
@@ -19,7 +30,7 @@ grounded in your own recipes.
 | Auth | Short-lived JWT access tokens + rotating, revocable refresh tokens; bcrypt password hashing |
 | Config | `pydantic-settings` (`.env`) |
 
-## Architecture
+### Architecture
 
 ```
         ┌──────────────┐
@@ -46,7 +57,7 @@ the SQLite write so the two stores never silently diverge.
 **Read path:** a query runs hybrid search (RRF over dense + sparse) → reranking → optional
 LLM synthesis grounded in the retrieved recipes.
 
-## Roles
+### Roles
 
 | Role | Who | Chat history | Recipes |
 |---|---|---|---|
@@ -54,14 +65,16 @@ LLM synthesis grounded in the retrieved recipes.
 | **User** | Registered account | Persisted per-account in the database, loaded automatically on each `/rag/chat` call | Read-only |
 | **Admin** | Bootstrapped from `.env` on first startup | Same as User | Full CRUD |
 
-## Setup
+### Setup
 
 Requires [uv](https://docs.astral.sh/uv/) and Docker.
 
 ```bash
 # 1. Configure environment
+cd backend
 cp .env.example .env
 # fill in OPENAI_API_KEY, valid model IDs, JWT_SECRET_KEY, ADMIN_EMAIL/ADMIN_PASSWORD
+cd ..
 
 # 2. Run everything (Qdrant + API)
 docker compose up -d --build
@@ -70,8 +83,9 @@ docker compose up -d --build
 Or run the API directly on the host instead of in Docker:
 
 ```bash
+cd backend
 uv sync
-docker compose up -d qdrant
+cd .. && docker compose up -d qdrant && cd backend
 uv run uvicorn src.main:app --reload
 ```
 
@@ -93,7 +107,9 @@ Interactive docs at http://localhost:8000/docs — the "Authorize" button accept
 > session is revoked. `/auth/logout` revokes a refresh token early; the matching access token
 > still works until its own short expiry, since it isn't tracked server-side.
 
-## Seeding / maintenance
+### Seeding / maintenance
+
+Run from `backend/`:
 
 ```bash
 uv run python -m scripts.seed                 # add sample recipes from scripts/seed_recipes.json
@@ -101,9 +117,9 @@ uv run python -m scripts.seed --clean-junk     # also delete recipes titled "str
 uv run python -m scripts.seed --purge          # delete ALL recipes, then re-seed
 ```
 
-## Endpoints
+### Endpoints
 
-### Auth (`/auth`)
+#### Auth (`/auth`)
 | Method | Path | Description |
 |---|---|---|
 | POST | `/auth/register` | Create a user account |
@@ -112,7 +128,7 @@ uv run python -m scripts.seed --purge          # delete ALL recipes, then re-see
 | POST | `/auth/logout` | Revoke a refresh token early, ending that session |
 | GET | `/auth/me` | Current authenticated user |
 
-### Recipes (`/recipes`) — writes require an admin token
+#### Recipes (`/recipes`) — writes require an admin token
 | Method | Path | Description |
 |---|---|---|
 | POST | `/recipes/add` | Add a recipe (writes to SQLite + Qdrant) |
@@ -123,14 +139,14 @@ uv run python -m scripts.seed --purge          # delete ALL recipes, then re-see
 | GET | `/recipes/search?title=` | Title substring search (SQL) |
 | DELETE | `/recipes/delete/{id}` | Delete from both stores |
 
-### RAG (`/rag`)
+#### RAG (`/rag`)
 | Method | Path | Description |
 |---|---|---|
 | POST | `/rag/search` | Hybrid search + rerank, returns ranked recipes |
 | POST | `/rag/chat` | Grounded natural-language answer + source recipes. Guests pass `history`; logged-in users get persisted history automatically |
 | GET | `/rag/history` | A logged-in user's persisted chat transcript (requires auth) |
 
-### Health
+#### Health
 | Method | Path | Description |
 |---|---|---|
 | GET | `/health` | Liveness probe; reports Qdrant connectivity |
@@ -163,6 +179,22 @@ curl -X POST http://localhost:8000/rag/chat \
 curl -X POST http://localhost:8000/auth/refresh \
   -H "Content-Type: application/json" -d "{\"refresh_token\": \"$REFRESH\"}"
 ```
+
+## Frontend
+
+A minimal, warm-toned chat UI for the cookbook — React + Vite + TypeScript + Tailwind CSS,
+talking directly to the backend's `/auth` and `/rag` endpoints.
+
+```bash
+cd frontend
+npm install
+cp .env.example .env   # VITE_API_BASE_URL, defaults to http://localhost:8000
+npm run dev
+```
+
+Open http://localhost:5173. Guests can chat immediately (history lives only in the browser
+tab); signing in persists chat history to the account via the backend. See
+[frontend/README.md](frontend/README.md) for details.
 
 ## License
 

@@ -18,3 +18,8 @@ wheels/
 *.db
 *.sqlite
 *.sqlite3
+
+# Frontend
+node_modules/
+frontend/dist/
+*.local

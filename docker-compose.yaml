@@ -13,12 +13,12 @@ services:
     restart: unless-stopped
 
   app:
-    build: .
+    build: ./backend
     container_name: recipe_app
     depends_on:
       - qdrant
     env_file:
-      - .env
+      - ./backend/.env
     environment:
       # Override host-oriented values for the compose network.
       QDRANT_HOST: "http://qdrant:6333"
@@ -27,6 +27,20 @@ services:
       - "8000:8000"
     volumes:
       - app_data:/data
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # Baked into the JS bundle at build time — must be reachable from the
+        # user's browser, so the host-mapped port, not the Docker-internal one.
+        VITE_API_BASE_URL: "http://localhost:8000"
+    container_name: recipe_frontend
+    depends_on:
+      - app
+    ports:
+      - "5173:80"
     restart: unless-stopped
 
 volumes:

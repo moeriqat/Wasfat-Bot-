@@ -1,0 +1,28 @@
+@import "tailwindcss";
+
+@theme {
+  /* Warm, calm, low-contrast palette — no bright/saturated colors. */
+  --color-cream: #faf7f2;
+  --color-surface: #f3ede3;
+  --color-surface-hover: #ece3d4;
+  --color-ink: #3a332c;
+  --color-muted: #8a7f72;
+  --color-border: #e3d8c8;
+  --color-accent: #b5654a;
+  --color-accent-hover: #a3573e;
+  --color-accent-soft: #efe1d2;
+
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Fraunces", ui-serif, Georgia, serif;
+}
+
+body {
+  margin: 0;
+  background-color: var(--color-cream);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
+
+#root {
+  min-height: 100svh;
+}
