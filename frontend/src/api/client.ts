@@ -69,5 +69,14 @@ export async function apiFetch(path: string, options: ApiFetchOptions = {}): Pro
     }
   }
 
+  if (!res.ok) {
+    const errorData = await res.json().catch(() => ({}));
+    const message = errorData.detail || `API error: ${res.status} ${res.statusText}`;
+    if (res.status === 429) {
+      throw new Error("Too many requests. Please try again in a few moments.");
+    }
+    throw new Error(message);
+  }
+
   return res;
 }

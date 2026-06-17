@@ -196,6 +196,60 @@ Open http://localhost:5173. Guests can chat immediately (history lives only in t
 tab); signing in persists chat history to the account via the backend. See
 [frontend/README.md](frontend/README.md) for details.
 
+## Deployment
+
+### Railway (recommended for portfolios)
+
+1. **Push to GitHub**: Commit your code and push the `recipe` repo to GitHub
+2. **Create Railway project**:
+   - Go to [railway.app](https://railway.app)
+   - Click "New Project" → "Deploy from GitHub repo"
+   - Select your `recipe` repo
+   - Railway auto-detects `docker-compose.yaml` and deploys all three services
+3. **Set environment variables** in Railway's dashboard:
+   - `OPENAI_API_KEY`, `JWT_SECRET_KEY`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, model IDs (see `backend/.env.example`)
+4. **Update frontend API URL**:
+   - In Railway, find your backend service's domain (e.g., `https://recipe-api-prod.up.railway.app`)
+   - In frontend service settings, update `VITE_API_BASE_URL` to that URL
+   - Redeploy
+5. **Access**:
+   - Frontend: Railway-provided URL for frontend service
+   - Backend docs: `{backend-url}/docs`
+
+### Fly.io
+
+1. **Install CLI**: `curl -L https://fly.io/install.sh | sh`
+2. **Log in**: `flyctl auth login`
+3. **Create app**: `flyctl launch` from repo root
+4. **Configure secrets**:
+   ```bash
+   flyctl secrets set OPENAI_API_KEY=... JWT_SECRET_KEY=... ADMIN_EMAIL=... ADMIN_PASSWORD=...
+   ```
+5. **Deploy**: `flyctl deploy`
+6. **Update frontend URL**: Set `VITE_API_BASE_URL` to your app's backend service URL and redeploy
+
+### DigitalOcean App Platform (cheapest, manual control)
+
+1. **Create droplet**: $4/mo Ubuntu droplet (smallest tier)
+2. **SSH in** and run:
+   ```bash
+   curl -fsSL https://get.docker.com | sh
+   docker compose up -d --build
+   ```
+3. **Set up reverse proxy** (nginx) pointing to `:8000` and `:5173`
+4. **Enable HTTPS** via Let's Encrypt
+
+### Production checklist
+
+Before deploying:
+- [ ] Rotate `OPENAI_API_KEY` (do not use existing key)
+- [ ] Generate a strong `JWT_SECRET_KEY`: `openssl rand -base64 32`
+- [ ] Set unique `ADMIN_PASSWORD` (not the default)
+- [ ] Use `CORS_ORIGINS` to restrict cross-origin access (default is `*`)
+- [ ] Seed recipes: `docker exec recipe_app uv run python -m scripts.seed`
+- [ ] Test login flow and chat end-to-end
+- [ ] Enable backup for SQLite database (mount to persistent storage)
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

@@ -1,5 +1,22 @@
 @import "tailwindcss";
 
+@keyframes slide-in {
+  from {
+    transform: translateX(400px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@layer utilities {
+  .animate-slide-in {
+    animation: slide-in 0.3s ease-out;
+  }
+}
+
 @theme {
   /* Warm, calm, low-contrast palette — no bright/saturated colors. */
   --color-cream: #faf7f2;
