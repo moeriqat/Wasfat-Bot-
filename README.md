@@ -16,7 +16,7 @@ grounded in your own recipes.
 | Dense embeddings | configurable, via an OpenAI-compatible gateway (OpenRouter) |
 | Sparse embeddings | BM25 (`fastembed`, runs locally) |
 | Reranking & generation | configurable models via the same gateway |
-| Auth | JWT bearer tokens, bcrypt password hashing |
+| Auth | Short-lived JWT access tokens + rotating, revocable refresh tokens; bcrypt password hashing |
 | Config | `pydantic-settings` (`.env`) |
 
 ## Architecture
@@ -86,6 +86,13 @@ Interactive docs at http://localhost:8000/docs — the "Authorize" button accept
 > **Admin bootstrap:** on first startup, if `ADMIN_EMAIL`/`ADMIN_PASSWORD` are set in `.env`
 > and no user with that email exists yet, an admin account is created automatically.
 
+> **Tokens:** `/auth/login` returns a short-lived access token (`ACCESS_TOKEN_EXPIRE_MINUTES`,
+> default 30 min) plus a long-lived refresh token (`REFRESH_TOKEN_EXPIRE_DAYS`, default 30
+> days). Refresh tokens are stored hashed and rotate on every use via `/auth/refresh` — a
+> refresh token that's already been used (e.g. stolen and replayed) is detected and the whole
+> session is revoked. `/auth/logout` revokes a refresh token early; the matching access token
+> still works until its own short expiry, since it isn't tracked server-side.
+
 ## Seeding / maintenance
 
 ```bash
@@ -100,7 +107,9 @@ uv run python -m scripts.seed --purge          # delete ALL recipes, then re-see
 | Method | Path | Description |
 |---|---|---|
 | POST | `/auth/register` | Create a user account |
-| POST | `/auth/login` | OAuth2 password flow; returns a JWT bearer token |
+| POST | `/auth/login` | OAuth2 password flow; returns an access + refresh token pair |
+| POST | `/auth/refresh` | Exchange a refresh token for a new access token (rotates the refresh token) |
+| POST | `/auth/logout` | Revoke a refresh token early, ending that session |
 | GET | `/auth/me` | Current authenticated user |
 
 ### Recipes (`/recipes`) — writes require an admin token
@@ -141,12 +150,18 @@ curl -X POST http://localhost:8000/auth/register \
   -H "Content-Type: application/json" \
   -d '{"email": "you@example.com", "password": "a-strong-password"}'
 
-TOKEN=$(curl -X POST http://localhost:8000/auth/login \
-  -d 'username=you@example.com&password=a-strong-password' | jq -r .access_token)
+LOGIN=$(curl -X POST http://localhost:8000/auth/login \
+  -d 'username=you@example.com&password=a-strong-password')
+TOKEN=$(echo "$LOGIN" | jq -r .access_token)
+REFRESH=$(echo "$LOGIN" | jq -r .refresh_token)
 
 curl -X POST http://localhost:8000/rag/chat \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"query": "what can I make with chickpeas?"}'
+
+# once the access token expires, get a new one without re-entering a password:
+curl -X POST http://localhost:8000/auth/refresh \
+  -H "Content-Type: application/json" -d "{\"refresh_token\": \"$REFRESH\"}"
 ```
 
 ## License

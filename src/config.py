@@ -18,7 +18,8 @@ class Settings(BaseSettings):
     # Auth
     JWT_SECRET_KEY: str
     JWT_ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440  # 24h
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 30
 
     # First admin account, created on startup if it doesn't exist yet.
     ADMIN_EMAIL: Optional[str] = None
