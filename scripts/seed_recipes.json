@@ -1,0 +1,22 @@
+[
+  {
+    "title": "Hummus",
+    "ingredients": ["chickpeas", "tahini", "lemon juice", "garlic", "olive oil", "salt", "cumin"],
+    "instructions": "Blend cooked chickpeas with tahini, lemon juice, garlic, and a pinch of cumin until smooth. Drizzle with olive oil and season with salt before serving."
+  },
+  {
+    "title": "Shakshuka",
+    "ingredients": ["eggs", "tomatoes", "onion", "bell pepper", "garlic", "paprika", "cumin", "olive oil"],
+    "instructions": "Saute onion, pepper, and garlic in olive oil. Add tomatoes, paprika, and cumin; simmer into a thick sauce. Make wells, crack in the eggs, cover, and cook until the whites set."
+  },
+  {
+    "title": "Mujadara",
+    "ingredients": ["lentils", "rice", "onion", "olive oil", "cumin", "salt"],
+    "instructions": "Cook lentils until tender, then add rice and water and simmer until done. Fry onions in olive oil until deeply caramelized and stir most of them through with cumin and salt; top with the rest."
+  },
+  {
+    "title": "Classic Pancakes",
+    "ingredients": ["flour", "milk", "egg", "baking powder", "sugar", "butter", "salt"],
+    "instructions": "Whisk dry ingredients, then mix in milk, egg, and melted butter until just combined. Ladle onto a hot greased pan and flip when bubbles form on the surface."
+  }
+]

@@ -1,0 +1,23 @@
+.git
+.gitignore
+.venv
+__pycache__
+*.py[oc]
+*.egg-info
+build/
+dist/
+wheels/
+
+# Secrets & local data (injected via compose env_file / volumes instead)
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite
+*.sqlite3
+
+# Local tooling
+.python-version
+.pytest_cache
+*.md
+plans/
